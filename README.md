@@ -14,7 +14,7 @@
 
 ## Profiles that follow your games
 
-Gamma Booster lets you tune gamma, brightness, vibrance, and colour filters separately for each game. Add a game by entering its executable name, browsing to it, or selecting a running app. **Auto-switch** applies its profile when the app is focused; **Live preview** lets you try the selected profile from Gamma Booster.
+GPlus lets you tune gamma, brightness, vibrance, and colour filters separately for each game. Add a game by entering its executable name, browsing to it, or selecting a running app. **Auto-switch** applies its profile when the app is focused; **Live preview** lets you try the selected profile from Gamma Booster.
 
 Quick Looks are handy starting points, and every setting can be fine-tuned. Profiles save automatically.
 
