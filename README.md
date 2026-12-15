@@ -61,7 +61,7 @@ It does not inject code into a game, read or write game memory, change game file
 
 ## How it works
 
-Gamma Booster has a small interface and a separate colour-engine thread. Windows wakes the engine when the focused app changes or a setting is edited. The engine checks the app's executable name, picks the matching profile, and applies only changed display settings. It sleeps between updates and periodically reasserts gamma in case a game resets it.
+GPlus has a small interface and a separate colour-engine thread. Windows wakes the engine when the focused app changes or a setting is edited. The engine checks the app's executable name, picks the matching profile, and applies only changed display settings. It sleeps between updates and periodically reasserts gamma in case a game resets it.
 
 Gamma and brightness use the Windows display gamma ramp. NVIDIA vibrance goes through the NVIDIA driver API. Colour filters use a Windows screen-wide colour matrix. When Gamma Booster exits, it restores the display's original colour settings.
 
