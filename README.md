@@ -1,4 +1,4 @@
-# Gamma Booster
+# GPlus
 
 **Per-game colour profiles for Windows.** Set up the picture you want for each game, then let Gamma Booster switch it in when that game is focused. When you switch away, your desktop profile comes back.
 
