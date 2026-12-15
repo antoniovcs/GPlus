@@ -1,0 +1,7 @@
+Windows Registry Editor Version 5.00
+
+; Lets Game Color Profiles use stronger gamma/brightness values.
+; Windows limits how far a gamma ramp can move unless this is set. Restart after applying.
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM]
+"GdiIcmGammaRange"=dword:00000100
