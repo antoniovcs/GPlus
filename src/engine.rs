@@ -24,6 +24,9 @@ pub struct Profile {
     /// 10..100: mild (-anomaly) to full (-opia).
     #[serde(default = "full_severity")]
     pub colorblind_severity: i32,
+    /// Cached launcher artwork shown beside this profile.
+    #[serde(default)]
+    pub banner_path: Option<String>,
 }
 
 fn full_severity() -> i32 { 100 }
@@ -31,7 +34,7 @@ fn full_severity() -> i32 { 100 }
 impl Profile {
     pub fn desktop() -> Self {
         Self { name: "Desktop (default)".into(), exe: String::new(), gamma: 1.0, brightness: 0, vibrance: 50,
-            colorblind_mode: 0, colorblind_strength: 100, colorblind_simulate: false, colorblind_severity: 100 }
+            colorblind_mode: 0, colorblind_strength: 100, colorblind_simulate: false, colorblind_severity: 100, banner_path: None }
     }
     pub fn tarkov() -> Self {
         Self { name: "Escape from Tarkov".into(), exe: "EscapeFromTarkov.exe".into(), gamma: 1.20, brightness: 5,

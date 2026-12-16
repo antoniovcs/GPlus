@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod discovery;
 mod preview;
 mod shell;
 mod sys;
@@ -12,7 +13,7 @@ use eframe::egui::{
 };
 use engine::{EngineHandle, Profile, Request, Status};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, fs, path::PathBuf, sync::mpsc::{self, Receiver}, time::{Duration, Instant}};
 use ui::*;
 
 const APP_TITLE: &str = "Gamma Booster";
@@ -210,6 +211,12 @@ struct App {
     seen_switches: u64,
     focused: Option<bool>,
     minimized: bool,
+    profile_banners: HashMap<String, TextureHandle>,
+    banner_attempted: HashSet<String>,
+    discovery_open: bool,
+    discovery_loading: bool,
+    discovery_games: Vec<discovery::InstalledGame>,
+    discovery_rx: Option<Receiver<Vec<discovery::InstalledGame>>>,
 }
 
 impl App {
@@ -247,6 +254,8 @@ impl App {
             gfx: Gfx::new(&cc.egui_ctx, PRESET_COLORS), logo, banner, save_at: None, tween: None,
             picker: None, picker_open: false, confirm_remove: false, remove_name: String::new(),
             page_start: 0.0, switch_start: -10.0, seen_switches: 0, focused: None, minimized: false,
+            profile_banners: HashMap::new(), banner_attempted: HashSet::new(), discovery_open: false,
+            discovery_loading: false, discovery_games: Vec::new(), discovery_rx: None,
         }
     }
 
@@ -348,6 +357,57 @@ impl App {
         self.commit();
     }
 
+    fn start_game_scan(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.discovery_rx = Some(rx);
+        self.discovery_loading = true;
+        self.discovery_games.clear();
+        std::thread::spawn(move || { let _ = tx.send(discovery::scan()); });
+    }
+
+    fn poll_game_scan(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.discovery_rx else { return };
+        match rx.try_recv() {
+            Ok(games) => {
+                self.discovery_games = games;
+                self.discovery_loading = false;
+                self.discovery_rx = None;
+                self.load_banners(ctx);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.discovery_loading = false;
+                self.discovery_rx = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(120)),
+        }
+    }
+
+    fn load_banners(&mut self, ctx: &egui::Context) {
+        let paths: Vec<String> = self.settings.profiles.iter().filter_map(|p| p.banner_path.clone())
+            .chain(self.discovery_games.iter().filter_map(|g| g.banner.clone())).collect();
+        for path in paths {
+            if !self.banner_attempted.insert(path.clone()) { continue; }
+            let Some(src) = preview::load_file(std::path::Path::new(&path)) else { continue };
+            let texture = ctx.load_texture(format!("game-banner-{path}"), src.to_image(), egui::TextureOptions::LINEAR);
+            self.profile_banners.insert(path, texture);
+        }
+    }
+
+    fn add_discovered(&mut self, ctx: &egui::Context, exes: &[String]) {
+        let first_new = self.settings.profiles.len();
+        for exe in exes {
+            let Some(game) = self.discovery_games.iter().find(|g| &g.exe == exe) else { continue };
+            if self.settings.profiles.iter().any(|p| p.exe.eq_ignore_ascii_case(&game.exe)) { continue; }
+            let mut profile = Profile::new_game();
+            profile.name = game.name.clone();
+            profile.exe = game.exe.clone();
+            profile.banner_path = game.banner.clone();
+            self.settings.profiles.push(profile);
+        }
+        if self.settings.profiles.len() > first_new { self.select(ctx, first_new); }
+        self.commit();
+    }
+
     fn open_picker(&mut self) {
         let mut items: Vec<(String, String)> = sys::list_app_windows().into_iter()
             .filter(|(e, _)| !e.eq_ignore_ascii_case(&self.own_exe))
@@ -419,6 +479,8 @@ impl eframe::App for App {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] { egui::Rgba::from(BG).to_array() }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_game_scan(ctx);
+        self.load_banners(ctx);
         self.track_window(ctx);
         self.status = self.engine.status();
         if self.status.switches != self.seen_switches {
@@ -433,10 +495,11 @@ impl eframe::App for App {
         }
         if self.selected >= self.settings.profiles.len() { self.selected = 0; }
 
-        let modal_open = self.confirm_remove || self.picker_open;
+        let modal_open = self.confirm_remove || self.picker_open || self.discovery_open;
         if modal_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.confirm_remove = false;
             self.picker_open = false;
+            self.discovery_open = false;
         }
 
         self.title_bar(ctx);
@@ -444,6 +507,7 @@ impl eframe::App for App {
         self.main_panel(ctx);
         self.remove_modal(ctx);
         self.picker_modal(ctx);
+        self.discovery_modal(ctx);
         resize_grips(ctx);
     }
 
@@ -540,6 +604,9 @@ impl App {
                 if i == 0 {
                     ui.painter().rect_filled(av, CornerRadius::same(10), SURFACE_HI);
                     icon(ui, av.shrink(9.0), Icon::Monitor, MUTED);
+                } else if let Some(texture) = p.banner_path.as_ref().and_then(|path| self.profile_banners.get(path)) {
+                    egui::Image::from_texture(egui::load::SizedTexture::new(texture.id(), av.size()))
+                        .corner_radius(CornerRadius::same(10)).paint_at(ui, av);
                 } else if is_tarkov {
                     let uv = Rect::from_min_max(Pos2::new(0.267, 0.0), Pos2::new(0.733, 1.0));
                     egui::Image::from_texture(egui::load::SizedTexture::new(self.banner.id(), av.size()))
@@ -584,9 +651,16 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = S2;
-            let w = ui.available_width() - CONTROL_H - S2;
-            if button(ui, &self.gfx, "add", "Add game", Some(Icon::Plus), Kind::Primary, w, true).clicked() {
+            let left = ui.available_width() - CONTROL_H - 2.0 * S2;
+            let add_w = left * 0.63;
+            let scan_w = left - add_w;
+            if button(ui, &self.gfx, "add", "Add game", Some(Icon::Plus), Kind::Primary, add_w, true).clicked() {
                 self.add_profile(&ctx);
+            }
+            if button(ui, &self.gfx, "scan-games", "Find", Some(Icon::List), Kind::Ghost, scan_w, true)
+                .on_hover_text("Find installed games from Steam and Epic Games").clicked() {
+                self.discovery_open = true;
+                self.start_game_scan();
             }
             let can_remove = self.selected > 0;
             let r = button(ui, &self.gfx, "remove", "", Some(Icon::Trash), Kind::Ghost, CONTROL_H, can_remove)
@@ -727,17 +801,20 @@ impl App {
     fn game_card(&mut self, ui: &mut egui::Ui, changed: &mut bool) {
         let idx = self.selected;
         let tarkov = is_tarkov(&self.settings.profiles[idx]);
+        let game_banner = self.settings.profiles[idx].banner_path.as_ref()
+            .and_then(|path| self.profile_banners.get(path)).cloned();
         let mut browse = false;
         let mut pick = false;
         card(ui, 20, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = S5;
-                if tarkov && ui.available_width() >= 232.0 + S5 + 420.0 {
+                if (game_banner.is_some() || tarkov) && ui.available_width() >= 232.0 + S5 + 420.0 {
                     let w = 232.0;
-                    let s = self.banner.size_vec2();
+                    let tex = game_banner.as_ref().unwrap_or(&self.banner);
+                    let s = tex.size_vec2();
                     let size = Vec2::new(w, w * s.y / s.x);
                     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                    egui::Image::from_texture(egui::load::SizedTexture::new(self.banner.id(), size))
+                    egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), size))
                         .corner_radius(CornerRadius::same(10)).paint_at(ui, r);
                     ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
                 }
@@ -1319,6 +1396,80 @@ impl App {
         if let Some(exe) = chosen { self.picker_open = false; self.link_exe(exe); }
         if cancel { self.picker_open = false; }
         if !visible && !self.picker_open { self.picker = None; }
+    }
+
+    fn discovery_modal(&mut self, ctx: &egui::Context) {
+        if !self.discovery_open { return; }
+        let open = self.discovery_open;
+        let gfx = &self.gfx;
+        let games = self.discovery_games.clone();
+        let banners = self.profile_banners.clone();
+        let existing: HashSet<String> = self.settings.profiles.iter().map(|p| p.exe.to_ascii_lowercase()).collect();
+        let mut add = Vec::new();
+        let mut close = false;
+        let mut rescan = false;
+        let mut all = false;
+        modal(ctx, "discover-games", open, 620.0, |ui| {
+            label(ui, "Find your installed games", semi(18.0), TEXT);
+            ui.add_space(S1);
+            label(ui, "Scan Steam and Epic Games for installed games and their artwork.", regular(13.0), MUTED);
+            ui.add_space(S4);
+            if self.discovery_loading {
+                ui.vertical_centered(|ui| label(ui, "Looking through game libraries and artwork…", regular(13.0), MUTED));
+                ui.add_space(S5);
+            } else if games.is_empty() {
+                ui.vertical_centered(|ui| label(ui, "No installed games found. Make sure Steam or Epic Games Launcher is installed.", regular(13.0), MUTED));
+                ui.add_space(S5);
+            } else {
+                let available = games.iter().filter(|g| !existing.contains(&g.exe.to_ascii_lowercase())).count();
+                label(ui, &format!("{} installed game{} found · {available} ready to add", games.len(), if games.len() == 1 { "" } else { "s" }), semi(13.0), TEXT);
+                ui.add_space(S2);
+                egui::Frame::new().fill(FIELD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(RADIUS_SM))
+                    .inner_margin(Margin::same(6)).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("discovered-games").drag_to_scroll(false).max_height(330.0)
+                            .auto_shrink([false, false]).show(ui, |ui| {
+                                for (index, game) in games.iter().enumerate() {
+                                    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 62.0), Sense::hover());
+                                    if index % 2 == 1 { ui.painter().rect_filled(row, CornerRadius::same(7), alpha(SURFACE, 0.5)); }
+                                    let art = Rect::from_min_size(row.min + Vec2::new(6.0, 5.0), Vec2::splat(52.0));
+                                    if let Some(tex) = game.banner.as_ref().and_then(|p| banners.get(p)) {
+                                        egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), art.size()))
+                                            .corner_radius(CornerRadius::same(7)).paint_at(ui, art);
+                                    } else {
+                                        ui.painter().rect_filled(art, CornerRadius::same(7), SURFACE_HI);
+                                        let initial = game.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+                                        ui.painter().text(art.center(), Align2::CENTER_CENTER, initial, semi(16.0), TEXT);
+                                    }
+                                    let text_x = art.right() + 10.0;
+                                    let button_w = 78.0;
+                                    paint_text(ui, Pos2::new(text_x, row.center().y - 9.0), Align2::LEFT_CENTER, &game.name, semi(13.5), TEXT, row.right() - text_x - button_w - 20.0);
+                                    paint_text(ui, Pos2::new(text_x, row.center().y + 11.0), Align2::LEFT_CENTER, &format!("{} · {}", game.store, game.exe), regular(11.5), FAINT, row.right() - text_x - button_w - 20.0);
+                                    let added = existing.contains(&game.exe.to_ascii_lowercase());
+                                    let rect = Rect::from_center_size(Pos2::new(row.right() - 44.0, row.center().y), Vec2::new(button_w, 32.0));
+                                    ui.allocate_ui_at_rect(rect, |ui| {
+                                        if button(ui, gfx, &format!("add-found-{index}"), if added { "Added" } else { "Add" },
+                                            if added { None } else { Some(Icon::Plus) }, if added { Kind::Ghost } else { Kind::Primary }, button_w, !added).clicked() && !added {
+                                            add.push(game.exe.clone());
+                                        }
+                                    });
+                                }
+                            });
+                    });
+            }
+            ui.add_space(S3);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if button(ui, gfx, "discover-close", "Close", None, Kind::Ghost, 0.0, true).clicked() { close = true; }
+                if !self.discovery_loading && button(ui, gfx, "discover-rescan", "Scan again", Some(Icon::List), Kind::Ghost, 0.0, true).clicked() { rescan = true; }
+                if !self.discovery_loading && !games.is_empty() {
+                    let count = games.iter().filter(|g| !existing.contains(&g.exe.to_ascii_lowercase())).count();
+                    if button(ui, gfx, "discover-add-all", &format!("Add all ({count})"), Some(Icon::Plus), Kind::Primary, 0.0, count > 0).clicked() { all = true; }
+                }
+            });
+        });
+        if close { self.discovery_open = false; }
+        if rescan { self.start_game_scan(); }
+        if all { add.extend(games.iter().filter(|g| !existing.contains(&g.exe.to_ascii_lowercase())).map(|g| g.exe.clone())); }
+        if !add.is_empty() { self.add_discovered(ctx, &add); }
     }
 }
 

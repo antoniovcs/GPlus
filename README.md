@@ -2,6 +2,8 @@
 
 **Per-game colour profiles for Windows.** Set up the picture you want for each game, then let GPlus switch it in when that game is focused. When you switch away, your desktop profile comes back.
 
+> **First public beta.** GPlus is still in beta. Upcoming updates will focus on performance improvements and more features.
+
 <p align="center">
   <img src="assets/logo.png" alt="GPlus logo" width="72">
 </p>
@@ -17,6 +19,8 @@
 GPlus lets you tune gamma, brightness, vibrance, and colour filters separately for each game. Add a game by entering its executable name, browsing to it, or selecting a running app. **Auto-switch** applies its profile when the app is focused; **Live preview** lets you try the selected profile from GPlus.
 
 Quick Looks are handy starting points, and every setting can be fine-tuned. Profiles save automatically.
+
+Click **Find** in the sidebar to scan installed games from Steam and Epic Games. Add profiles one at a time or all at once; GPlus reads each launcher's local game records and attaches available cover art automatically.
 
 ## See it in action
 
@@ -67,9 +71,9 @@ Gamma and brightness use the Windows display gamma ramp. NVIDIA vibrance goes th
 
 ## Run it or build it
 
-A ready-to-run `GammaBooster.exe` is included:
+Download the ready-to-run Windows build from [Releases](https://github.com/antoniovcs/GPlus/releases):
 
-1. Download this repository (or its release package) and extract it.
+1. Download `GammaBooster.exe` from the latest beta release.
 2. Run `GammaBooster.exe`.
 3. Add a game from the left sidebar and set its executable, such as `EscapeFromTarkov.exe`.
 4. Choose a Quick Look or adjust the controls. Keep Auto-switch on to activate profiles as you change apps.
